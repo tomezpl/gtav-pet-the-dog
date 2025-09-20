@@ -9,4 +9,6 @@
 
 void ScriptMain();
 
+void ScriptCleanup();
+
 #endif

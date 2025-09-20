@@ -11,6 +11,7 @@ BOOL APIENTRY DllMain(HMODULE hInstance, DWORD reason, LPVOID lpReserved)
 		//keyboardHandlerRegister(OnKeyboardMessage);
 		break;
 	case DLL_PROCESS_DETACH:
+		ScriptCleanup();
 		scriptUnregister(hInstance);
 		//keyboardHandlerUnregister(OnKeyboardMessage);
 		break;
