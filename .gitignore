@@ -39,3 +39,10 @@
 
 # debug information files
 *.dwo
+/.vs/petters/FileContentIndex
+/.vs/petters/v17
+/.vs
+/bin
+/petters/
+/tmp
+/x64
