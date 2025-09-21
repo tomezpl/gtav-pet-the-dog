@@ -25,6 +25,23 @@ namespace petters
 
 		const int kAnimalPedType = 28;
 
+		const float kIdealDistanceFromDog = 1.5f;
+		const float kIdealSpotPlayerWarpDistance = kIdealDistanceFromDog * 0.2f;
+		const float kStartAnimDistanceFromDog = 0.65f;
+		const float kStartAnimRightOffset = 0.0085f;
+
+		const int kDogHeadingTimeout = 4500;
+
+		/// <summary>
+		/// Tolerance from the target forward vec dot product.
+		/// </summary>
+		const float kDotProductTolerance = 0.1f;
+
+		/// <summary>
+		/// Target product between the player's and the dog's forward vectors
+		/// </summary>
+		const float kTargetFwdVecDot = -1.f;
+
 		/// <summary>
 		/// Taken from https://docs.fivem.net/docs/game-references/ped-models/#animals"
 		/// </summary>
@@ -37,10 +54,8 @@ namespace petters
 			"a_c_rottweiler",
 			"a_c_rottweiler_02",
 			"a_c_shepherd",
-			"a_c_westy"
+			//"a_c_westy"
 		};
-
-		const char* kPetTheDogLabel = "S25T1_14_1_1";
 	}
 
 	namespace globals
@@ -58,6 +73,56 @@ namespace petters
 			return x * x;
 		}
 	}
+
+	namespace types
+	{
+		struct Vec3
+		{
+			float x = 0.f, y = 0.f, z = 0.f;
+
+			Vec3 operator+(const Vec3& b) const
+			{
+				return Vec3{ b.x + this->x, b.y + this->y, b.z + this->z };
+			}
+			Vec3 operator*(const Vec3& b) const
+			{
+				return Vec3{ b.x * this->x, b.y * this->y, b.z * this->z };
+			}
+			Vec3 operator*(float scalar) const
+			{
+				return this->operator*({scalar, scalar, scalar});
+			}
+			Vec3 operator/(float scalar) const
+			{
+				return this->operator*(1.f / scalar);
+			}
+			Vec3 operator-(const Vec3& b) const
+			{
+				return Vec3{ b.x - this->x, b.y - this->y, b.z - this->z };
+			}
+			float sqLength() const
+			{
+				return utility::square(this->x) + utility::square(this->y) + utility::square(this->z);
+			}
+			float length() const
+			{
+				return sqrtf(this->sqLength());
+			}
+			float dot(const Vec3& b) const
+			{
+				return this->x * b.x + this->y * b.y + this->z * b.z;
+			}
+			Vec3 cross(const Vec3& b) const
+			{
+				return
+				{
+					(this->y * b.z) - (this->z * b.y),
+					(this->z * b.x) - (this->x * b.z),
+					(this->x * b.y) - (this->y * b.x)
+				};
+			}
+		};
+	}
 }
 
 const char* GetAnimDictName(Ped playerPed)
@@ -72,31 +137,24 @@ const char* GetAnimDictName(Ped playerPed)
 
 void DespawnTestDoggo()
 {
+#if ENABLE_DEBUG_CODE
 	if (petters::globals::TestDoggoHandle != -1 && ENTITY::DOES_ENTITY_EXIST(petters::globals::TestDoggoHandle))
 	{
 		ENTITY::DELETE_ENTITY(&petters::globals::TestDoggoHandle);
 		petters::globals::TestDoggoHandle = -1;
 	}
+#endif
 }
 
 void Init()
 {
 	const int nbDoggoModels = _countof(petters::constants::kDoggoModels);
-	// TODO: remove the log file stuff
-	/*std::ofstream logFile = std::ofstream("petters.log", std::ofstream::out | std::ofstream::trunc);
-
-	if (logFile.good())
-	{
-		logFile << "Initialising " << std::to_string(nbDoggoModels) << " dog models.";
-		logFile.close();
-	}*/
 
 	// Get dog model hashes
 	for (int i = 0; i < nbDoggoModels; i++)
 	{
 		petters::globals::DoggoHashes[i] = GAMEPLAY::GET_HASH_KEY(const_cast<char*>(petters::constants::kDoggoModels[i]));
 	}
-
 	
 }
 
@@ -156,9 +214,6 @@ Ped FindNearestDog(Ped playerPed)
 
 void ProcessInfoPrompt(bool display)
 {
-	//UI::REQUEST_ADDITIONAL_TEXT("s25t1au", 0);
-	//UI::_REQUEST_ADDITIONAL_TEXT_2("s25t1au", 0);
-
 	static bool bIsDisplaying = false;
 
 	if (display != bIsDisplaying)
@@ -172,8 +227,6 @@ void ProcessInfoPrompt(bool display)
 			// which I guess means it's in the UGC mission JSON, so we'll hard-code English here...
 			// I suppose I could just manually hard-code the strings for each language, but meh that's too much work
 			UI::_ADD_TEXT_COMPONENT_STRING("Press ~INPUT_TALK~ to pet the dog.");
-			//UI::_ADD_TEXT_COMPONENT_STRING(UI::_GET_LABEL_TEXT(const_cast<char*>(petters::constants::kPetTheDogLabel)));
-			//UI::_0x17299B63C7683A2B(0xAFB0B8C7);
 			UI::_DISPLAY_HELP_TEXT_FROM_STRING_LABEL(0, true, true, 0);
 		}
 	}
@@ -205,12 +258,10 @@ void DoDebug(Ped playerPed)
 			Vector3 forwardVec = ENTITY::GET_ENTITY_FORWARD_VECTOR(playerPed);
 
 			const float spawnDistance = 4.f;
-			Vector3 offset = forwardVec;
-			offset.x = forwardVec.x * spawnDistance;
-			offset.y = forwardVec.y * spawnDistance;
-			offset.z = forwardVec.z * spawnDistance;
+			petters::types::Vec3 offset = { forwardVec.x, forwardVec.y, forwardVec.z };
+			offset = offset * spawnDistance;
 
-			Vector3 spawnPos = playerPos;
+			petters::types::Vec3 spawnPos = { playerPos.x, playerPos.y, playerPos.z };
 			spawnPos.x += offset.x;
 			spawnPos.y += offset.y;
 			spawnPos.z += offset.z;
@@ -221,17 +272,117 @@ void DoDebug(Ped playerPed)
 #endif
 }
 
+enum PettingState {
+	PettingState_PendingInput,
+	PettingState_MovingIn,
+	PettingState_WaitingForAnim,
+	PettingState_PlayingAnim
+};
+
 void Update()
 {
 	auto playerPed = PLAYER::GET_PLAYER_PED(PLAYER::GET_PLAYER_INDEX());
 
-	static bool bPendingAnim = false;
+	// True if the player and dog are in place and can perform the anim
+	//static bool bPendingAnim = false;
+
+	// True if the player and dog are performing the walk tasks
+	//static bool bIsSettingUpForAnim = false;
+
+	static PettingState currentState = PettingState_PendingInput;
+
 	static unsigned long long nbTicksWaited = 0;
 	const unsigned long long kTicksToWait = 10;
 	static Ped nearestDog = -1;
 
-	if (bPendingAnim)
+	static petters::types::Vec3 targetPos = {};
+	static petters::types::Vec3 startAnimPos = {};
+	petters::types::Vec3 playerPos = {};
+
+	static Vector3 tempVec;
+	static petters::types::Vec3 playerFwd = {};
+
+	static float pettingTimeElapsed = 0.f;
+
+	if (ENTITY::DOES_ENTITY_EXIST(playerPed))
 	{
+		if (currentState != PettingState_MovingIn && currentState != PettingState_WaitingForAnim)
+		{
+			nearestDog = FindNearestDog(playerPed);
+		}
+	}
+
+	switch (currentState)
+	{
+	case PettingState_PendingInput:
+		if (ENTITY::DOES_ENTITY_EXIST(playerPed))
+		{
+			const char* animDict = GetAnimDictName(playerPed);
+			bool isAnimLoaded = STREAMING::HAS_ANIM_DICT_LOADED(const_cast<char*>(animDict));
+			if (!isAnimLoaded)
+			{
+				STREAMING::REQUEST_ANIM_DICT(const_cast<char*>(animDict));
+			}
+			else
+			{
+
+				if (CONTROLS::IS_CONTROL_JUST_RELEASED(0, petters::constants::kControlIdInputTalk))
+				{
+					CONTROLS::DISABLE_CONTROL_ACTION(0, petters::constants::kControlIdInputTalk, true);
+
+					if (nearestDog != -1)
+					{
+						currentState = PettingState_MovingIn;
+
+						tempVec = ENTITY::GET_ENTITY_COORDS(playerPed, false);
+						playerPos = { tempVec.x, tempVec.y, tempVec.z };
+						tempVec = ENTITY::GET_ENTITY_COORDS(nearestDog, false);
+						petters::types::Vec3 dogPos = { tempVec.x, tempVec.y, tempVec.z };
+
+						petters::types::Vec3 toDog = dogPos - playerPos;
+						petters::types::Vec3 playerDir = toDog / toDog.length();
+						petters::types::Vec3 dogDir = playerDir * -1.f;
+
+						targetPos = dogPos + (dogDir * petters::constants::kIdealDistanceFromDog * -1.f);
+						startAnimPos = dogPos + (dogDir * petters::constants::kStartAnimDistanceFromDog * -1.f);
+
+						// Order the dog to turn towards the player
+						AI::TASK_ACHIEVE_HEADING(nearestDog, GAMEPLAY::GET_HEADING_FROM_VECTOR_2D(dogDir.x, dogDir.y) + 180.f, petters::constants::kDogHeadingTimeout);
+						AI::TASK_GO_STRAIGHT_TO_COORD(playerPed, targetPos.x, targetPos.y, targetPos.z, 1.f, petters::constants::kDogHeadingTimeout, GAMEPLAY::GET_HEADING_FROM_VECTOR_2D(playerDir.x, playerDir.y) + 180.f, petters::constants::kIdealSpotPlayerWarpDistance);
+
+						//bPendingAnim = true;
+					}
+				}
+			}
+
+			DoDebug(playerPed);
+		}
+		break;
+
+	case PettingState_MovingIn:
+		tempVec = ENTITY::GET_ENTITY_COORDS(playerPed, false);
+
+		playerPos = { tempVec.x, tempVec.y, tempVec.z };
+		if ((targetPos - playerPos).sqLength() <= petters::utility::square(petters::constants::kIdealSpotPlayerWarpDistance))
+		{
+			tempVec = ENTITY::GET_ENTITY_FORWARD_VECTOR(playerPed);
+			playerFwd = { tempVec.x, tempVec.y, tempVec.z };
+			tempVec = ENTITY::GET_ENTITY_FORWARD_VECTOR(nearestDog);
+			petters::types::Vec3 dogFwd = { tempVec.x, tempVec.y, tempVec.z };
+
+			float dot = playerFwd.dot(dogFwd);
+			if (fabs(dot - petters::constants::kTargetFwdVecDot) <= petters::constants::kDotProductTolerance)
+			{
+				tempVec = ENTITY::GET_ENTITY_COORDS(nearestDog, false);
+				startAnimPos = { tempVec.x, tempVec.y, tempVec.z };
+				startAnimPos = startAnimPos + (dogFwd * petters::constants::kStartAnimDistanceFromDog);
+				currentState = PettingState_WaitingForAnim;
+			}
+		}
+
+		break;
+
+	case PettingState_WaitingForAnim:
 		nbTicksWaited++;
 
 		if (kTicksToWait <= nbTicksWaited)
@@ -240,10 +391,14 @@ void Update()
 			const char* animDict = GetAnimDictName(playerPed);
 			PED::PLAY_FACIAL_ANIM(playerPed, const_cast<char*>(petters::constants::kPettingFacialAnimClip), const_cast<char*>(animDict));
 			const int flags = petters::constants::kForcePlayAnimFlag | petters::constants::kNotInterruptableAnimFlag;
-			AI::TASK_PLAY_ANIM(playerPed, const_cast<char*>(animDict), const_cast<char*>(petters::constants::kPettingAnimClip), 8.f, -1.f, -1, flags, 0.f, true, true, true);
+			//AI::TASK_PLAY_ANIM(playerPed, const_cast<char*>(animDict), const_cast<char*>(petters::constants::kPettingAnimClip), 8.f, -1.f, -1, flags, 0.f, true, true, true);
+			Vector3 playerRot = ENTITY::GET_ENTITY_ROTATION(playerPed, 0);
+			Vector3 dogRot = ENTITY::GET_ENTITY_ROTATION(nearestDog, 0);
+			petters::types::Vec3 playerRightVec = playerFwd.cross({ 0.f, 0.f, 1.f });
+			startAnimPos = startAnimPos + (playerRightVec * petters::constants::kStartAnimRightOffset);
+			AI::TASK_PLAY_ANIM_ADVANCED(playerPed, const_cast<char*>(animDict), const_cast<char*>(petters::constants::kPettingAnimClip), startAnimPos.x, startAnimPos.y, startAnimPos.z, playerRot.x, playerRot.y, dogRot.z - 180.f, 8.f, -1.f, -1, flags, 0.f, true, true);
 			PED::SET_PED_KEEP_TASK(playerPed, true);
 			PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(playerPed, true);
-
 
 			AI::CLEAR_PED_TASKS_IMMEDIATELY(nearestDog);
 			//PED::PLAY_FACIAL_ANIM(nearestDog, const_cast<char*>(petters::constants::kPettingFacialAnimClip), const_cast<char*>(animDict));
@@ -252,39 +407,26 @@ void Update()
 			PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(nearestDog, true);
 
 			nbTicksWaited = 0;
-			bPendingAnim = false;
+			currentState = PettingState_PlayingAnim;
+			pettingTimeElapsed = 0.f;
 		}
+		break;
+
+	case PettingState_PlayingAnim:
+		const float kPettingTimeoutSeconds = 4.5f;
+		pettingTimeElapsed += GAMEPLAY::GET_FRAME_TIME();
+
+		if (pettingTimeElapsed > kPettingTimeoutSeconds)
+		{
+			//AI::CLEAR_PED_TASKS(playerPed);
+			//AI::CLEAR_PED_TASKS(nearestDog);
+			currentState = PettingState_PendingInput;
+		}
+
+		break;
 	}
 
-	if (ENTITY::DOES_ENTITY_EXIST(playerPed))
-	{
-		const char* animDict = GetAnimDictName(playerPed);
-		bool isAnimLoaded = STREAMING::HAS_ANIM_DICT_LOADED(const_cast<char*>(animDict));
-		if (!isAnimLoaded)
-		{
-			STREAMING::REQUEST_ANIM_DICT(const_cast<char*>(animDict));
-		}
-		else 
-		{
-			nearestDog = FindNearestDog(playerPed);
-
-			if (CONTROLS::IS_CONTROL_JUST_RELEASED(0, petters::constants::kControlIdInputTalk))
-			{
-				CONTROLS::DISABLE_CONTROL_ACTION(0, petters::constants::kControlIdInputTalk, true);
-
-				if (nearestDog != -1)
-				{
-					//AI::CLEAR_PED_TASKS(playerPed);
-
-					bPendingAnim = true;
-				}
-			}
-		}
-
-		ProcessInfoPrompt(nearestDog != 1 && ENTITY::DOES_ENTITY_EXIST(nearestDog));
-
-		DoDebug(playerPed);
-	}
+	ProcessInfoPrompt(currentState == PettingState_PendingInput && nearestDog != 1 && ENTITY::DOES_ENTITY_EXIST(nearestDog));
 }
 
 void main()
